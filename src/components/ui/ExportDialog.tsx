@@ -1,242 +1,121 @@
-"use client";
-
-import { X, Copy, Check, Terminal, UploadCloud, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Check, Download, Film, Images, X } from "lucide-react";
+import { snapshot } from "@/features/editor/snapshot";
+import { calculateTotalFrames } from "@/features/layout/LayoutEngine";
 import { useEditorStore } from "@/stores/editor-store";
-import { RESOLUTION_PRESETS } from "@/lib/types";
+import type { CompositionProps } from "@/lib/types";
 
-interface ExportDialogProps {
-    isOpen: boolean;
+type Status = "idle" | "running" | "cancelled" | "failed" | "ready";
+
+interface ExportProps {
+    input: CompositionProps;
     onClose: () => void;
 }
 
-export function ExportDialog({ isOpen, onClose }: ExportDialogProps) {
-    const [status, setStatus] = useState<"idle" | "uploading" | "ready" | "error">("idle");
-    const [copied, setCopied] = useState(false);
-    const [exportMode, setExportMode] = useState<"video" | "stills">("video");
-    const [renderMode, setRenderMode] = useState<"fast" | "stable">("fast");
+async function request(url: string, init?: RequestInit) {
+    const res = await fetch(url, init);
+    if (!res.headers.get("content-type")?.includes("application/json")) {
+        throw new Error("The local renderer did not respond. Check that AutoMosaic is running and retry.");
+    }
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error);
+    return result;
+}
 
-    const config = useEditorStore((s) => s.config);
-    const slides = useEditorStore((s) => s.slides);
-    const images = useEditorStore((s) => s.images);
+export function ExportDialog({ input, onClose }: ExportProps) {
+    const images = useEditorStore(s => s.images);
+    const [format, setFormat] = useState<"mp4" | "png">("mp4");
+    const [status, setStatus] = useState<Status>("idle");
+    const [stage, setStage] = useState("");
+    const [progress, setProgress] = useState(0);
+    const [url, setUrl] = useState("");
+    const controller = useRef<AbortController | null>(null);
+    const running = status === "running";
+    const frames = calculateTotalFrames(input.slides);
 
-    const resolution = RESOLUTION_PRESETS[config.resolution];
-
-    // Logic to sync assets to local disk
-    const handleSync = async () => {
-        setStatus("uploading");
-
+    async function start() {
+        const abort = new AbortController();
+        controller.current = abort;
+        setStatus("running");
+        setStage("Saving local photos");
+        setProgress(0);
         try {
-            // 2. Prepare FormData with Images
-            // Only include images that have File objects (not restored from localStorage)
-            const formData = new FormData();
-            const imagesToUpload = images.filter(img => img.file);
-            imagesToUpload.forEach((img) => {
-                formData.append("files", img.file!);
+            const { slides } = await snapshot(images, input.slides, abort.signal, f => setProgress(f * 10));
+            abort.signal.throwIfAborted();
+            setStage("Starting renderer");
+            // Keep the creation response even if cancelled in flight: we need its ID to stop the job.
+            const { id } = await request("/api/export", {
+                method: "POST", headers: { "Content-Type": "application/json", "X-AutoMosaic": "1" },
+                body: JSON.stringify({ input: { ...input, slides }, format }),
             });
-
-            // If no files to upload, still proceed (images may already be in /uploads/)
-            let data: { paths: Record<string, string> } = { paths: {} };
-            if (imagesToUpload.length > 0) {
-                const res = await fetch("/api/save-assets", {
-                    method: "POST",
-                    body: formData,
-                });
-
-                if (!res.ok) throw new Error("Upload failed");
-                data = await res.json();
+            const endpoint = `/api/export?id=${id}`;
+            setUrl(endpoint);
+            while (!abort.signal.aborted) {
+                const job = await request(endpoint, { cache: "no-store" });
+                if (abort.signal.aborted) break;
+                setProgress(10 + job.progress * .9);
+                setStage(job.stage);
+                setStatus(job.status);
+                if (job.status !== "running") return;
+                await new Promise(resolve => setTimeout(resolve, 500));
             }
-            // data.paths contains mapping of filename -> absolute system path
-
-            // 1. Prepare Props with HTTP paths (http://localhost:port/...)
-            const origin = window.location.origin; // e.g., http://localhost:3000
-
-            const syncProps = {
-                slides: slides.map((s) => ({
-                    ...s,
-                    layout: {
-                        ...s.layout,
-                        images: s.layout.images.map((img) => ({
-                            ...img,
-                            // Use HTTP URL - either from uploaded path or existing URL
-                            url: img.file && data.paths[img.file.name]
-                                ? `${origin}${data.paths[img.file.name]}`
-                                : (img.url.startsWith('/uploads/') ? `${origin}${img.url}` : img.url),
-                        })),
-                    },
-                })),
-                width: resolution.width,
-                height: resolution.height,
-                fps: config.fps,
-                backgroundColor: config.backgroundColor,
-                enabledTransitions: config.enabledTransitions,
-                randomizeTransitions: config.randomizeTransitions,
-            };
-
-            // 2. Save Props JSON as a file
-            const propsFormData = new FormData();
-            const jsonBlob = new Blob([JSON.stringify(syncProps, null, 2)], {
-                type: "application/json",
-            });
-            // We reuse the save-assets endpoint to save the json file too
-            // Note: The API route logic I just wrote expects "props" as a string or "files".
-            // Let's stick to the "files" approach for the JSON blob to ensure it gets written to disk.
-            propsFormData.append("files", jsonBlob, "render-props.json");
-
-            await fetch("/api/save-assets", {
-                method: "POST",
-                body: propsFormData,
-            });
-
-            setStatus("ready");
-        } catch (e) {
-            console.error(e);
-            setStatus("error");
+            await request(endpoint, { method: "DELETE" });
+            setStatus("cancelled");
+        } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") {
+                setStatus("cancelled");
+            } else {
+                setStatus("failed");
+                setStage(error instanceof TypeError ? "Connection lost. Check the local server, then retry."
+                    : error instanceof Error ? error.message : "Export failed. Check your photos and retry.");
+            }
         }
-    };
-
-    // Stable mode uses --concurrency=1 (single CPU core) - slower but more reliable
-    // Fast mode uses all CPU cores - faster but may cause "socket hang up" errors
-    const safeName = config.name.replace(/\s+/g, "_");
-    const concurrencyFlag = renderMode === "stable" ? " --concurrency=1" : "";
-    const command = exportMode === "video"
-        ? `pnpm exec remotion render src/index.ts AutoMosaic out/${safeName}.mp4 --props=./public/uploads/render-props.json${concurrencyFlag}`
-        : `pnpm exec remotion render src/index.ts AutoMosaic out/${safeName}_stills --image-format=png --sequence --props=./public/uploads/render-props.json${concurrencyFlag}`;
-
-    const copyToClipboard = () => {
-        navigator.clipboard.writeText(command);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-    };
-
-    if (!isOpen) return null;
+    }
 
     return (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-            <div className="bg-surface border border-border rounded-xl shadow-2xl max-w-2xl w-full overflow-hidden">
-                {/* Header */}
-                <div className="border-b border-border p-4 flex items-center justify-between bg-surface-highlight">
-                    <div className="flex items-center gap-2">
-                        <Terminal className="w-4 h-4 text-accent" />
-                        <h3 className="font-semibold text-primary">Export Video</h3>
-                    </div>
-                    <button onClick={onClose} className="text-secondary hover:text-white transition-colors">
-                        <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <section role="dialog" aria-modal="true" aria-label="Export slideshow"
+                className="w-full max-w-md rounded-xl bg-surface border border-zinc-700 p-6 shadow-xl space-y-5">
+                <div className="flex items-center justify-between">
+                    <h2 className="font-semibold">Export slideshow</h2>
+                    {!running && <button onClick={onClose} aria-label="Close"><X size={18} /></button>}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                    {(["mp4", "png"] as const).map(mode => (
+                        <button key={mode} disabled={running} aria-pressed={format === mode}
+                            onClick={() => { setFormat(mode); setStatus("idle"); }}
+                            className="flex items-center justify-center gap-2 border border-zinc-700 rounded-lg text-sm py-4 aria-pressed:bg-blue-500/10 aria-pressed:border-blue-500 aria-pressed:text-blue-300">
+                            {mode === "mp4" ? <><Film size={17} />MP4 video</> : <><Images size={17} />PNG sequence</>}
+                        </button>
+                    ))}
+                </div>
+                <div className="text-sm space-y-1">
+                    <p>{input.width} × {input.height} · {input.fps} fps · {format === "mp4" ? "H.264" : "ZIP"}</p>
+                    <p className="text-secondary">{input.slides.length} slides · {frames} frames · {(frames / input.fps).toFixed(2)} s</p>
+                </div>
+                <div aria-live="polite" className="text-sm text-secondary">
+                    {running ? <>
+                        <div className="flex justify-between"><span>{stage}</span><span>{Math.floor(progress)}%</span></div>
+                        <progress className="w-full mt-2 accent-blue-500" value={progress} max={100} />
+                    </> : status === "failed" ? <p role="alert" className="text-red-300">{stage}</p>
+                        : status === "ready" ? <p className="text-emerald-400 flex gap-2"><Check size={18} />Ready to download for one hour.</p>
+                        : status === "cancelled" ? "Export cancelled. Your project is unchanged."
+                        : "Rendered on this computer. Keep this window open until the download is ready."}
+                </div>
+                {running ? (
+                    <button className="w-full border border-zinc-600 py-2 rounded-md" onClick={() => {
+                        controller.current?.abort();
+                        setStage("Cancelling…");
+                    }}>Cancel export</button>
+                ) : status === "ready" ? (
+                    <a className="flex items-center justify-center gap-2 bg-blue-600 py-2 rounded-md text-white"
+                        href={url + "&download=1"} download><Download size={17} />Download {format === "mp4" ? "MP4" : "ZIP"}</a>
+                ) : (
+                    <button onClick={start} className="w-full bg-blue-600 hover:bg-blue-500 py-2 rounded-md text-white font-medium">
+                        {status === "idle" ? format === "mp4" ? "Export MP4" : "Export PNGs" : "Retry export"}
                     </button>
-                </div>
-
-                {/* Body */}
-                <div className="p-6 space-y-6">
-                    {status === "idle" || status === "error" ? (
-                        <div className="text-center py-8">
-                            <p className="text-secondary mb-6">
-                                To export a high-quality MP4, we need to sync your images to the local <code>public/uploads</code> folder first.
-                            </p>
-
-                            {status === "error" && (
-                                <p className="text-danger mb-4 text-sm">Sync failed. Please try again.</p>
-                            )}
-
-                            <button
-                                onClick={handleSync}
-                                className="bg-primary text-black px-6 py-3 rounded-lg font-bold hover:bg-white transition-colors inline-flex items-center gap-2"
-                            >
-                                <UploadCloud className="w-5 h-5" />
-                                Sync Assets & Generate Command
-                            </button>
-                        </div>
-                    ) : status === "uploading" ? (
-                        <div className="text-center py-12">
-                            <Loader2 className="w-8 h-8 text-accent animate-spin mx-auto mb-4" />
-                            <p className="text-secondary">Syncing assets to disk...</p>
-                        </div>
-                    ) : (
-                        <div>
-                            <p className="text-sm text-secondary mb-4 leading-relaxed">
-                                Assets synced!
-                                <span className="block mt-2 font-medium text-primary">
-                                    1. Choose Format:
-                                </span>
-                            </p>
-
-                            <div className="flex gap-2 mb-4 bg-black/20 p-1 rounded-lg border border-white/10 w-fit">
-                                <button
-                                    onClick={() => setExportMode("video")}
-                                    className={`px-4 py-1.5 rounded text-sm transition-colors ${exportMode === "video"
-                                        ? "bg-primary text-black font-semibold"
-                                        : "text-secondary hover:text-white"
-                                        }`}
-                                >
-                                    Video (MP4)
-                                </button>
-                                <button
-                                    onClick={() => setExportMode("stills")}
-                                    className={`px-4 py-1.5 rounded text-sm transition-colors ${exportMode === "stills"
-                                        ? "bg-primary text-black font-semibold"
-                                        : "text-secondary hover:text-white"
-                                        }`}
-                                >
-                                    Stills (PNG Sequence)
-                                </button>
-                            </div>
-
-                            <p className="text-sm text-secondary mb-2">
-                                <span className="font-medium text-primary">2. Choose Speed:</span>
-                            </p>
-
-                            <div className="flex gap-2 mb-4 bg-black/20 p-1 rounded-lg border border-white/10 w-fit">
-                                <button
-                                    onClick={() => setRenderMode("fast")}
-                                    className={`px-4 py-1.5 rounded text-sm transition-colors ${renderMode === "fast"
-                                        ? "bg-accent text-black font-semibold"
-                                        : "text-secondary hover:text-white"
-                                        }`}
-                                >
-                                    ⚡ Fast (All Cores)
-                                </button>
-                                <button
-                                    onClick={() => setRenderMode("stable")}
-                                    className={`px-4 py-1.5 rounded text-sm transition-colors ${renderMode === "stable"
-                                        ? "bg-accent text-black font-semibold"
-                                        : "text-secondary hover:text-white"
-                                        }`}
-                                >
-                                    🛡️ Stable (Single Core)
-                                </button>
-                            </div>
-
-                            <p className="text-sm text-secondary mb-2 leading-relaxed">
-                                <span className="font-medium text-primary">3. Run Command:</span>
-                                {exportMode === "video"
-                                    ? " Generates a single MP4 video file."
-                                    : " Generates a folder containing a PNG image for every frame."}
-                            </p>
-
-                            <div className="bg-black rounded-lg border border-border p-4 relative group">
-                                <code className="text-xs font-mono text-green-400 break-all block pr-8 max-h-32 overflow-y-auto custom-scrollbar">
-                                    {command}
-                                </code>
-
-                                <button
-                                    onClick={copyToClipboard}
-                                    className="absolute top-2 right-2 p-2 rounded hover:bg-surface-highlight text-secondary hover:text-white transition-colors"
-                                    title="Copy to clipboard"
-                                >
-                                    {copied ? <Check className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
-                                </button>
-                            </div>
-
-                            <div className="mt-6 bg-surface-highlight/50 rounded p-4 text-xs text-secondary flex gap-3 items-start">
-                                <Terminal className="w-4 h-4 shrink-0 mt-0.5" />
-                                <div>
-                                    <p className="font-semibold text-primary mb-1">Why do I need to run a command?</p>
-                                    <p>Browser-based rendering is limited. For professional quality, we use the local Remotion engine directly. This ensures smooth playback and perfect frame accuracy.</p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
+                )}
+            </section>
         </div>
     );
 }

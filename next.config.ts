@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  serverExternalPackages: ["@remotion/bundler", "@remotion/renderer", "yazl"],
+  devIndicators: false,
+  outputFileTracingRoot: process.cwd(),
 };
 
 export default nextConfig;

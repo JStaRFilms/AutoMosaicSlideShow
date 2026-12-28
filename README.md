@@ -2,7 +2,7 @@
 
 > A browser-based slideshow generator built with Next.js 16, Remotion, and Tailwind CSS.
 
-AutoMosaic allows users to upload images, configure slide duration and styles, and export high-quality video slideshows completely in the browser (or via a local layout engine).
+Arrange photos in order, set the pace, and download a movie without leaving the editor. Preview runs in the browser; Remotion renders on the local Next.js server.
 
 ## 🚀 Features
 
@@ -48,33 +48,23 @@ Detailed documentation for key features:
 
 ## 🏁 Getting Started
 
-1.  **Install dependencies**:
-    ```bash
-    pnpm install
-    ```
+Use Node 22+, pnpm and a local checkout. In `.env`, set `DATABASE_URL="file:./dev.db"` (relative to `prisma/schema.prisma`). Keep your existing database and uploads if upgrading. For a **new** database, run the included migration after installation.
 
-2.  **Start the development server**:
-    ```bash
-    pnpm dev
-    ```
+```sh
+pnpm install --frozen-lockfile
+pnpm exec prisma generate
+pnpm exec prisma migrate deploy
+pnpm dev
+```
 
-3.  **Open the app**:
-    Navigate to [http://localhost:3000](http://localhost:3000).
+Open [localhost:3000](http://localhost:3000). Keep the app on a trusted local machine: projects, photos and the render service have no user authentication. Do not expose this server to a network.
 
-## 🎥 Video Export
+## Save and export
 
-To export a video:
+1. Import photos. Drag to reorder, set a focal point, or choose **Fit entire photo** to avoid cropping. **Remix** changes the saved layout seed without shuffling photos.
+2. Choose **Save** to keep the project and its photos across reloads. **Projects** reopens saved work. Unsaved browser file references expire on reload.
+3. Choose **Export → MP4 video → Export MP4**. Watch progress, cancel or retry in the dialog. When ready, select **Download MP4** within an hour. PNG sequence downloads a ZIP with one file per frame.
 
-1.  Configure your slideshow in the editor.
-2.  Click the **Export** button.
-3.  Choose your format (Video or Stills).
-4.  Choose your render speed:
-    - **⚡ Fast** - Uses all CPU cores for faster rendering
-    - **🛡️ Stable** - Uses single core (`--concurrency=1`), slower but avoids "socket hang up" errors
-5.  Copy and run the generated command in your terminal.
+Remotion may download Chrome Headless Shell on first use. To use an installed browser, set `REMOTION_BROWSER_EXECUTABLE` to its executable path before starting the server. Allow disk space for photos and temporary render files. Keep the server running until download completes.
 
-> **Tip**: If you experience crashes or "socket hang up" errors during export, switch to **Stable** mode.
-
----
-
-*Built with ❤️ by VibeCode*
+See [export details](docs/features/Export.md) and [verification and matched examples](docs/evidence/README.md).

@@ -11,7 +11,7 @@ import { useEditorStore } from "@/stores/editor-store";
 export default function ProjectsPage() {
     const router = useRouter();
     const { projects, isLoading, fetchProjects, removeProject } = useProjectStore();
-    const { setSlides, updateConfig, clearImages, addImageAssets, setCurrentProjectId, resetEditor, setIsDirty } = useEditorStore();
+    const { openProject, resetEditor } = useEditorStore();
 
     useEffect(() => {
         fetchProjects();
@@ -25,25 +25,7 @@ export default function ProjectsPage() {
             const project = await res.json();
             const snapshot = JSON.parse(project.data);
 
-            // 1. Restore Config
-            Object.entries(snapshot.config).forEach(([key, value]) => {
-                // @ts-ignore - Dynamic key usage
-                updateConfig(key, value);
-            });
-
-            // 2. Restore Images (with new URLs if applicable)
-            clearImages();
-            // @ts-ignore
-            addImageAssets(snapshot.images);
-
-            // 3. Restore Slides (ensure layout images match store images)
-            // @ts-ignore
-            setSlides(snapshot.slides);
-
-            // 4. Track this project as current
-            setCurrentProjectId(id);
-            setIsDirty(false);
-
+            openProject(id, snapshot.config, snapshot.images);
             router.push("/");
 
         } catch (error) {

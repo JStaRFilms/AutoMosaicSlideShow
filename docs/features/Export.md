@@ -1,42 +1,10 @@
-# Feature: Export Pipeline
+# Local export
 
-The Export Pipeline enables users to generate high-quality video (MP4) or image sequences (PNG) from their compositions. Due to the resource-intensive nature of rendering 4K content, we utilize a **Hybrid Browser-to-CLI** approach.
+The local Next.js server needs Node, Chromium, writable project storage and the source checkout (including src/index.ts). Use a single server process, not a serverless or multi-instance deployment. Keep it bound to loopback.
 
-## 🏗️ Architecture
+1. The dialog snapshots the same plan as the Player. POST /api/save-assets accepts image bytes and returns a content-addressed local URL. It does not use client filenames or accept JSON props files.
+2. POST /api/export accepts the format and a validated composition. Only local asset names and legacy uploads are resolved. Each job gets a random directory in .automosaic/renders. Its private bundle contains only the selected photos.
+3. Remotion renders H.264 or PNG frames at concurrency one. GET /api/export?id=… returns status, stage and progress. DELETE cancels; preparation checks cancellation between operations, and the renderer receives its cancellation signal.
+4. Once ready, &download=1 streams the movie or ZIP. The result expires after one hour. Errors and cancellations remove temporary output. A server crash may leave work files; stale jobs cannot be resumed. Restarting the app requires a new render.
 
-### Challenge
-Pure browser-based rendering (via `Wasm` or strictly client-side) can run out of memory with large image sets or 4K resolutions. Server-side rendering requires expensive infrastructure.
-
-### Solution: Local Command Generation
-We leverage the user's local machine power (the "Pro Dev" vibe) by syncing assets to disk and generating a standardized `remotion render` command.
-
-## 🔄 The Flow
-
-1.  **Asset Sync** (`ExportDialog` -> `/api/save-assets`):
-    - User clicks Export.
-    - Browser uploads all `File` objects (images) to `public/uploads/`.
-    - Server returns a map of filenames to absolute paths.
-    - Browser generates a `render-props.json` file containing the full state, but with image URLs replaced by local HTTP paths (e.g., `http://localhost:3000/uploads/image.jpg`).
-
-2.  **Command Generation**:
-    - The UI constructs the exact command string needed to render the project.
-    - **Video Mode (FR-005)**: `pnpm exec remotion render src/index.ts ...`
-    - **Stills Mode (FR-006)**: `... --image-format=png --sequence ...`
-
-3.  **Execution**:
-    - User copies the command.
-    - User pastes it into their terminal.
-    - Remotion engine runs locally, using the synced `render-props.json` and served assets.
-
-## 📦 Components
-
--   **`src/components/ui/ExportDialog.tsx`**: Main UI. Handles file sync logic and command string generation.
--   **`src/app/api/save-assets/route.ts`**: Helper API to write blobs to disk during the sync phase.
--   **`public/uploads/`**: Ephemeral storage for export assets.
-
-## 🛠️ Configuration Options
-
--   **Format**: MP4 Video or PNG Sequence.
--   **Concurrency**:
-    -   **Fast**: Uses all cores (default).
-    -   **Stable**: Single core (`--concurrency=1`) for heavy memory loads.
+Saved photos live separately in .automosaic/assets. Saving and exporting identical bytes reuses the same file. Removing a project does not garbage-collect shared assets. Plan for that space when backing up the project.

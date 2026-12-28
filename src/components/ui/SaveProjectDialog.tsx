@@ -1,24 +1,23 @@
 
 "use client";
 
+import type { SlideConfig } from "@/lib/types";
+import { snapshot } from "@/features/editor/snapshot";
 import { useState } from "react";
 import { X, Save, Loader2, Check } from "lucide-react";
 import { useEditorStore } from "@/stores/editor-store";
 import { useProjectStore } from "@/stores/project-store";
 
 interface SaveProjectDialogProps {
-    isOpen: boolean;
+    slides: SlideConfig[];
     onClose: () => void;
 }
 
-export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
+export function SaveProjectDialog({ slides, onClose }: SaveProjectDialogProps) {
     const images = useEditorStore((s) => s.images);
-    const slides = useEditorStore((s) => s.slides);
     const config = useEditorStore((s) => s.config);
     const currentProjectId = useEditorStore((s) => s.currentProjectId);
-    const setCurrentProjectId = useEditorStore((s) => s.setCurrentProjectId);
-    const setIsDirty = useEditorStore((s) => s.setIsDirty);
-
+    const openProject = useEditorStore((s) => s.openProject);
     const addProject = useProjectStore((s) => s.addProject);
 
     const [name, setName] = useState(config.name);
@@ -28,59 +27,7 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
         setStatus("saving");
 
         try {
-            // 1. Sync assets to public/uploads (reuse logic from ExportDialog essentially)
-            // We need permanent URLs for the database state, OR we assume they are local.
-            // Strategy: We upload them to /api/save-assets, which returns relative paths /uploads/...
-            // Then we look continuously update the image objects with these new URLs? 
-            // Or we just save the state referring to these new URLs.
-
-            const formData = new FormData();
-            images.forEach((img) => {
-                // Only upload if it's a blob URL AND we have the File object
-                // Images restored from localStorage won't have File objects
-                if (img.url.startsWith("blob:") && img.file) {
-                    formData.append("files", img.file);
-                }
-            });
-
-            // If we have files to upload
-            let pathMap: Record<string, string> = {};
-            if (formData.has("files")) {
-                const res = await fetch("/api/save-assets", { method: "POST", body: formData });
-                if (!res.ok) throw new Error("Failed to upload assets");
-                const data = await res.json();
-                pathMap = data.paths; // filename -> /uploads/filename
-            }
-
-            // 2. Construct State Snapshot
-            // Replace blob URLs with permanent paths (only if we have the file to map)
-            const persistentImages = images.map(img => ({
-                ...img,
-                url: img.url.startsWith("blob:") && img.file ? (pathMap[img.file.name] || img.url) : img.url
-            }));
-
-            // Also need to update slides if they reference images? 
-            // The slides reference objects by reference or ID? 
-            // In LayoutEngine, slides have `layout.images` which are correct references. 
-            // But if we change the URL in the DB, we need to ensure consistency.
-            // Ideally we save the "EditorState" object.
-
-            const snapshot = {
-                config: { ...config, name }, // Update name
-                images: persistentImages,
-                slides: slides.map(s => ({
-                    ...s,
-                    layout: {
-                        ...s.layout,
-                        images: s.layout.images.map(img => ({
-                            ...img,
-                            url: img.url.startsWith("blob:") && img.file ? (pathMap[img.file.name] || img.url) : img.url
-                        }))
-                    }
-                }))
-            };
-
-            // 3. Save to DB (PUT for existing, POST for new)
+            const project = { ...await snapshot(images, slides), config: { ...config, name } };
             const isUpdate = !!currentProjectId;
             const endpoint = isUpdate
                 ? `/api/projects/${currentProjectId}`
@@ -92,8 +39,8 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     name,
-                    thumbnailUrl: persistentImages[0]?.url,
-                    data: JSON.stringify(snapshot)
+                    thumbnailUrl: project.images[0]?.url,
+                    data: JSON.stringify(project)
                 })
             });
 
@@ -107,8 +54,7 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
             }
 
             // Track this as the current project
-            setCurrentProjectId(savedProject.id);
-            setIsDirty(false);
+            openProject(savedProject.id, project.config, project.images);
 
             setStatus("success");
             setTimeout(() => {
@@ -122,14 +68,13 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
         }
     };
 
-    if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
             <div className="bg-surface border border-border rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
                 <div className="border-b border-border p-4 flex items-center justify-between bg-surface-highlight">
                     <h3 className="font-semibold text-primary">Save Project</h3>
-                    <button onClick={onClose} className="text-secondary hover:text-white">
+                    <button disabled={status === "saving"} onClick={onClose} className="text-secondary hover:text-white">
                         <X className="w-5 h-5" />
                     </button>
                 </div>
@@ -152,6 +97,7 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
 
                     <div className="flex justify-end gap-2 mt-4">
                         <button
+                            disabled={status === "saving"}
                             onClick={onClose}
                             className="px-4 py-2 rounded text-secondary hover:text-white transition-colors"
                         >
@@ -159,7 +105,7 @@ export function SaveProjectDialog({ isOpen, onClose }: SaveProjectDialogProps) {
                         </button>
                         <button
                             onClick={handleSave}
-                            disabled={status === "saving" || status === "success"}
+                            disabled={!name.trim() || status === "saving" || status === "success"}
                             className={`px-6 py-2 rounded font-medium flex items-center gap-2 transition-all ${status === "success"
                                 ? "bg-green-500 text-black"
                                 : "bg-primary text-black hover:bg-white"

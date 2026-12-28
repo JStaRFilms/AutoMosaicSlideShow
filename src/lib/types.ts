@@ -1,68 +1,56 @@
 import { z } from "zod";
 
-// ============================================
-// Image Types
-// ============================================
+const percent = z.number().min(0).max(100);
+const focalPointSchema = z.object({ x: percent, y: percent });
+export type FocalPoint = z.infer<typeof focalPointSchema>;
 
-export interface FocalPoint {
-  x: number; // 0-100 percentage from left
-  y: number; // 0-100 percentage from top
-}
+export const imageAssetSchema = z.object({
+  id: z.string().min(1).max(128),
+  url: z.string().min(1).max(512),
+  width: z.number().positive().optional(),
+  height: z.number().positive().optional(),
+  focalPoint: focalPointSchema.optional(),
+});
+export type ImageAsset = z.infer<typeof imageAssetSchema> & { file?: File };
 
-export interface ImageAsset {
-  id: string;
-  url: string; // Object URL from blob
-  file: File;
-  width?: number;
-  height?: number;
-  focalPoint?: FocalPoint; // Manual focal point for cropping
-}
+const transition = z.enum([
+  "fade", "slide-left", "slide-right", "slide-up", "slide-down", "wipe", "clock-wipe", "none",
+]);
+export type TransitionType = z.infer<typeof transition>;
 
-// ============================================
-// Layout Types
-// ============================================
+const tile = z.object({
+  x: z.number().nonnegative(),
+  y: z.number().nonnegative(),
+  width: z.number().positive(),
+  height: z.number().positive(),
+});
+export type Tile = z.infer<typeof tile>;
 
-export type LayoutType =
-  | "grid-2x2"
-  | "grid-3x2"
-  | "grid-3x3"
-  | "hero-left"
-  | "hero-right"
-  | "bento"
-  | "mosaic"
-  | "split-vertical"
-  | "stacked"
-  | "scattered";
+const layout = z.object({
+  type: z.enum(["grid", "hero", "stacked", "scattered"]),
+  images: z.array(imageAssetSchema).min(1).max(6),
+  tiles: z.array(tile).min(1).max(6),
+}).refine(l => l.images.length === l.tiles.length);
+export type LayoutConfig = z.infer<typeof layout>;
 
-export interface LayoutConfig {
-  type: LayoutType;
-  images: ImageAsset[];
-  gap: number; // in pixels
-}
+const slide = z.object({
+  id: z.string(),
+  layout,
+  durationFrames: z.number().int().positive(),
+  transition: transition,
+  overlap: z.number().int().nonnegative().max(30),
+});
+export type SlideConfig = z.infer<typeof slide>;
 
-export interface SlideConfig {
-  id: string;
-  layout: LayoutConfig;
-  durationFrames: number;
-}
-
-// ============================================
-// Transition Types
-// ============================================
-
-export type TransitionType =
-  | "fade"
-  | "slide-left"
-  | "slide-right"
-  | "slide-up"
-  | "slide-down"
-  | "wipe"
-  | "clock-wipe"
-  | "none";
-
-// ============================================
-// Composition Types
-// ============================================
+export const compositionPropsSchema = z.object({
+  slides: z.array(slide).max(5000),
+  width: z.number().int().positive().max(3840),
+  height: z.number().int().positive().max(2160),
+  fps: z.union([z.literal(30), z.literal(60)]),
+  backgroundColor: z.string().regex(/^#[a-f0-9]{6}$/i),
+  fit: z.enum(["cover", "contain"]),
+});
+export type CompositionProps = z.infer<typeof compositionPropsSchema>;
 
 export type ResolutionPreset =
   | "1080p-landscape"
@@ -83,20 +71,19 @@ export const RESOLUTION_PRESETS: Record<ResolutionPreset, ResolutionConfig> = {
   "1080p-square": { width: 1080, height: 1080, label: "Square Post (1080x1080)" },
 };
 
-// ============================================
-// Project Config Types
-// ============================================
-
 export interface ProjectConfig {
   name: string;
   resolution: ResolutionPreset;
   backgroundColor: string;
-  gapSize: number; // 0-100
-  fps: number; // 30 or 60
-  totalDurationSeconds: number; // Total video duration
+  gapSize: number;
+  fps: 30 | 60;
+  totalDurationSeconds: number;
   enabledTransitions: TransitionType[];
   randomizeTransitions: boolean;
-  allowedStyles: string[]; // "grid", "hero", "stacked", "scattered"
+  allowedStyles: string[];
+  density: number;
+  fit: CompositionProps["fit"];
+  seed: number;
 }
 
 export const DEFAULT_PROJECT_CONFIG: ProjectConfig = {
@@ -109,48 +96,7 @@ export const DEFAULT_PROJECT_CONFIG: ProjectConfig = {
   enabledTransitions: ["fade", "slide-left", "slide-right"],
   randomizeTransitions: true,
   allowedStyles: ["grid", "hero", "stacked", "scattered"],
+  density: 4,
+  fit: "cover",
+  seed: 1,
 };
-
-// ============================================
-// Zod Schemas for Remotion Props
-// ============================================
-
-// Image & Layout Schemas
-export const focalPointSchema = z.object({
-  x: z.number(),
-  y: z.number(),
-});
-
-export const imageAssetSchema = z.object({
-  id: z.string(),
-  url: z.string(),
-  file: z.any(), // File object not serializable in all contexts, use any
-  width: z.number().optional(),
-  height: z.number().optional(),
-  focalPoint: focalPointSchema.optional(),
-});
-
-export const layoutConfigSchema = z.object({
-  type: z.string() as z.Schema<LayoutType>,
-  images: z.array(imageAssetSchema),
-  gap: z.number(),
-});
-
-export const slideConfigSchema = z.object({
-  id: z.string(),
-  layout: layoutConfigSchema,
-  durationFrames: z.number(),
-});
-
-// Main Composition Schema
-export const compositionPropsSchema = z.object({
-  slides: z.array(slideConfigSchema),
-  width: z.number(),
-  height: z.number(),
-  fps: z.number(),
-  backgroundColor: z.string(),
-  enabledTransitions: z.array(z.string() as z.Schema<TransitionType>),
-  randomizeTransitions: z.boolean(),
-});
-
-export type CompositionProps = z.infer<typeof compositionPropsSchema>;

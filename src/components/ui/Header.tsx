@@ -1,71 +1,36 @@
-"use client";
-
-/**
- * Header Navigation
- * Logo, mode toggle, export button.
- */
-
-import { Download, FileJson, Save, FolderOpen } from "lucide-react";
+import { Download, FolderOpen, PanelsTopLeft, Save, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
+import { useEditorStore } from "@/stores/editor-store";
 
 interface HeaderProps {
-    onExport?: () => void;
-    onSave?: () => void;
+    onExport: () => void;
+    onSave: () => void;
+    onSettings: () => void;
 }
 
-export function Header({ onExport, onSave }: HeaderProps) {
+export function Header({ onExport, onSave, onSettings }: HeaderProps) {
+    const { config, images, isDirty } = useEditorStore();
     return (
-        <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 z-20">
-            {/* Left: Logo */}
-            <div className="flex items-center gap-3">
-                <div className="font-bold text-lg tracking-tight flex items-center gap-2">
-                    <div className="w-6 h-6 bg-primary text-black rounded flex items-center justify-center font-serif italic font-black">
-                        A
-                    </div>
-                    AutoMosaic
-                </div>
-                <span className="w-px h-4 bg-border mx-2" />
-                <span className="text-xs text-secondary bg-surface-highlight px-2 py-0.5 rounded">
-                    v0.1.0-alpha
-                </span>
-            </div>
-
-            {/* Right: Actions */}
-            <div className="flex items-center gap-3">
-                {/* View Toggle */}
-                <div className="flex bg-surface-highlight p-0.5 rounded-lg">
-                    <Link href="/projects" className="px-3 py-1 text-xs font-medium text-secondary hover:text-primary transition-colors flex items-center gap-1">
-                        <FolderOpen className="w-3 h-3" />
-                        Projects
-                    </Link>
-                    <div className="w-px bg-border my-0.5 mx-1" />
-                    <button className="px-3 py-1 text-xs font-medium text-primary bg-background rounded shadow-sm">
-                        Editor
-                    </button>
-                </div>
-
-                <span className="w-px h-4 bg-border mx-2" />
-
-                {/* Save Button */}
-                {onSave && (
-                    <button
-                        onClick={onSave}
-                        className="flex items-center gap-2 text-primary px-3 py-1.5 rounded text-xs font-semibold hover:bg-surface-highlight transition-colors border border-surface-highlight"
-                    >
-                        <Save className="w-3.5 h-3.5" />
-                        Save
-                    </button>
-                )}
-
-                {/* Export Button */}
-                <button
-                    onClick={onExport}
-                    className="flex items-center gap-2 bg-primary text-black px-3 py-1.5 rounded text-xs font-semibold hover:bg-white transition-colors"
-                >
-                    <Download className="w-3.5 h-3.5" />
-                    Export
+        <header className="h-14 shrink-0 px-3 md:px-5 border-b border-border bg-surface flex items-center gap-3">
+            <PanelsTopLeft className="size-6 text-blue-400" />
+            <strong className="tracking-tight">AutoMosaic</strong>
+            <span className="hidden md:block text-sm border-l border-zinc-700 pl-4 ml-2 truncate text-secondary">
+                {config.name}{isDirty && " •"}
+            </span>
+            <nav className="ml-auto flex items-center gap-1 sm:gap-3 text-xs font-medium">
+                <button aria-label="Settings" onClick={onSettings} className="md:hidden p-2"><SlidersHorizontal size={17} /></button>
+                <Link aria-label="Projects" href="/projects" className="flex gap-2 p-2 items-center hover:text-blue-400">
+                    <FolderOpen size={16} /><span className="hidden sm:inline">Projects</span>
+                </Link>
+                <button aria-label="Save" onClick={onSave} disabled={!images.length}
+                    className="flex items-center gap-2 p-2 disabled:opacity-40 hover:text-blue-400">
+                    <Save size={16} /><span className="hidden sm:inline">Save</span>
                 </button>
-            </div>
+                <button onClick={onExport} disabled={!images.length}
+                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 px-3 py-2 rounded-md text-white disabled:opacity-50">
+                    <Download size={15} />Export
+                </button>
+            </nav>
         </header>
     );
 }

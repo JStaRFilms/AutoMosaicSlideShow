@@ -3,15 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "dev": "next dev --webpack --hostname 127.0.0.1",
+    "build": "next build --webpack",
+    "start": "next start --hostname 127.0.0.1",
+    "lint": "eslint",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
+    "@remotion/bundler": "4.0.394",
     "@remotion/cli": "^4.0.394",
     "@remotion/player": "^4.0.394",
+    "@remotion/renderer": "4.0.394",
     "@remotion/transitions": "^4.0.394",
     "face-api.js": "^0.22.2",
     "lucide-react": "^0.562.0",
@@ -20,6 +23,7 @@
     "react-dom": "19.2.3",
     "react-dropzone": "^14.3.8",
     "remotion": "^4.0.394",
+    "yazl": "3.3.1",
     "zod": "^4.2.1",
     "zustand": "^5.0.9"
   },
@@ -28,6 +32,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/yazl": "^3.3.1",
     "css-loader": "^7.1.2",
     "eslint": "^9",
     "eslint-config-next": "16.1.1",
@@ -36,6 +41,7 @@
     "prisma": "5",
     "style-loader": "^4.0.0",
     "tailwindcss": "^4",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

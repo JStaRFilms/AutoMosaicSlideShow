@@ -6,7 +6,7 @@
  */
 
 import { useState } from "react";
-import { PlusCircle, Trash2, Focus, GripVertical } from "lucide-react";
+import { Trash2, Focus, GripVertical } from "lucide-react";
 import { useEditorStore } from "@/stores/editor-store";
 import { Uploader } from "@/features/upload/Uploader";
 import { FocalPointPicker } from "./FocalPointPicker";
@@ -53,38 +53,23 @@ export function TimelinePanel() {
 
     return (
         <>
-            <div className="h-48 bg-background border-t border-border flex flex-col shrink-0">
+            <div className="h-40 bg-background border-t border-border flex flex-col shrink-0">
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 py-2 border-b border-border">
                     <h3 className="text-xs font-bold text-secondary uppercase tracking-wider">
-                        Timeline / Assets
+                        Photos · {images.length}
                     </h3>
                     <div className="flex items-center gap-2">
                         {images.length > 0 && (
                             <button
-                                onClick={clearImages}
+                                onClick={() => { if (confirm("Remove all photos from this slideshow?")) clearImages(); }}
                                 className="text-xs text-danger flex items-center gap-1 hover:text-red-400"
                             >
                                 <Trash2 className="w-3 h-3" />
                                 Clear All
                             </button>
                         )}
-                        <label className="text-xs text-accent flex items-center gap-1 hover:text-accent-hover cursor-pointer">
-                            <PlusCircle className="w-3 h-3" />
-                            Add Images
-                            <input
-                                type="file"
-                                multiple
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                    const files = Array.from(e.target.files || []);
-                                    if (files.length > 0) {
-                                        useEditorStore.getState().addImages(files);
-                                    }
-                                }}
-                            />
-                        </label>
+                        <span className="hidden sm:block text-xs text-secondary">Drag to reorder · Select the focus icon to crop</span>
                     </div>
                 </div>
 
@@ -103,7 +88,7 @@ export function TimelinePanel() {
                             onDrop={(e) => handleDrop(e, i)}
                             onDragEnd={handleDragEnd}
                             className={`
-                h-24 w-16 bg-surface-highlight rounded border relative shrink-0 group overflow-hidden cursor-grab
+                h-24 w-24 bg-surface-highlight rounded border relative shrink-0 group overflow-hidden cursor-grab
                 ${draggedIndex === i ? "opacity-50 border-accent" : "border-white/5"}
                 ${img.focalPoint ? "ring-2 ring-accent/30" : ""}
               `}
@@ -119,6 +104,7 @@ export function TimelinePanel() {
                             </div>
 
                             <div className="relative w-full h-full">
+                                <span className="absolute z-10 left-1 top-1 rounded bg-black/70 px-1.5 text-xs text-white">{i + 1}</span>
                                 <img
                                     src={img.url}
                                     alt={`Image ${i + 1}`}
@@ -129,22 +115,10 @@ export function TimelinePanel() {
                                             : "center",
                                     }}
                                 />
-                                {img.focalPoint && (
-                                    <div
-                                        className="absolute w-4 h-4 border-2 border-red-500 rounded-full shadow-sm z-10 pointer-events-none transform -translate-x-1/2 -translate-y-1/2"
-                                        style={{
-                                            left: `${img.focalPoint.x}%`,
-                                            top: `${img.focalPoint.y}%`
-                                        }}
-                                    >
-                                        <div className="absolute top-1/2 left-0 w-full h-[1px] bg-red-500" />
-                                        <div className="absolute left-1/2 top-0 h-full w-[1px] bg-red-500" />
-                                    </div>
-                                )}
                             </div>
 
                             {/* Hover overlay with actions */}
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
+                            <div className="absolute inset-0 bg-black/20 md:bg-black/60 opacity-100 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
                                 <button
                                     onClick={() => setEditingImage(img)}
                                     className="p-1.5 bg-accent/20 rounded hover:bg-accent/40 transition-colors"

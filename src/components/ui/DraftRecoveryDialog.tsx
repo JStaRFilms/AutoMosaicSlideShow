@@ -6,31 +6,17 @@
  * Prompts user to Resume or Discard their work.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, Play, Trash2 } from "lucide-react";
 import { useEditorStore } from "@/stores/editor-store";
 
 export function DraftRecoveryDialog() {
     const images = useEditorStore((s) => s.images);
-    const isDirty = useEditorStore((s) => s.isDirty);
-    const currentProjectId = useEditorStore((s) => s.currentProjectId);
     const resetEditor = useEditorStore((s) => s.resetEditor);
-    const setIsDirty = useEditorStore((s) => s.setIsDirty);
-
-    const [showDialog, setShowDialog] = useState(false);
-    const [isHydrated, setIsHydrated] = useState(false);
-
-    // Wait for Zustand to hydrate from localStorage
-    useEffect(() => {
-        setIsHydrated(true);
-    }, []);
-
-    // Show dialog if there's unsaved work (images but no saved project)
-    useEffect(() => {
-        if (isHydrated && isDirty && images.length > 0 && !currentProjectId) {
-            setShowDialog(true);
-        }
-    }, [isHydrated, isDirty, images.length, currentProjectId]);
+    const [showDialog, setShowDialog] = useState(() => {
+        const state = useEditorStore.getState();
+        return state.isDirty && state.images.length > 0 && !state.currentProjectId;
+    });
 
     const handleResume = () => {
         setShowDialog(false);
@@ -64,7 +50,9 @@ export function DraftRecoveryDialog() {
                     </div>
 
                     <p className="text-sm text-secondary">
-                        Would you like to resume working on this draft or start fresh?
+                        {images.some(img => img.url.startsWith("blob:") && !img.file)
+                            ? "Unsaved local files expire on reload. Reimport them before saving or exporting."
+                            : "Would you like to resume working on this draft or start fresh?"}
                     </p>
 
                     <div className="flex gap-3 mt-4">
