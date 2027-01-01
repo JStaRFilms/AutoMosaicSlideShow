@@ -1,6 +1,6 @@
 # Feature: Upload (Asset Management)
 
-The Upload feature handles ingesting user media into the application. Since AutoMosaic handles large media files entirely in the browser (for privacy and speed), efficient asset management is critical.
+The Upload feature handles ingesting user media into the application. Import and face detection run in the browser. Saving a project or exporting sends photo bytes to the local server.
 
 ## 📤 Core Component: `Uploader`
 
@@ -22,7 +22,7 @@ Located in `src/features/upload/Uploader.tsx`.
 
 ## ⚠️ Known Limitations
 
--   **Memory**: Since we use Blob URLs, reloading the page clears the images (unless we implement IndexedDB persistence, which is not yet done).
+-   **Memory**: Reloading expires unsaved Blob URLs. Save a project first to keep local copies.
 -   **File Size**: extremely large files (e.g., 50MB+ raw photos) may cause browser stuttering if many are loaded at once.
 
 ## 🔮 Future Improvements

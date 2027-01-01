@@ -1,300 +1,95 @@
-/**
- * Layout Engine
- * Automatically groups images into aesthetic slide layouts.
- * 
- * Supports: Grid, Hero, Stacked, Scattered, Bento, Mosaic layouts
- * Randomizes layout selection per slide for visual variety.
- */
+import { DEFAULT_PROJECT_CONFIG, RESOLUTION_PRESETS } from "../../lib/types";
+import type { CompositionProps, ImageAsset, LayoutConfig, ProjectConfig, SlideConfig } from "../../lib/types";
+import { aspect, candidates } from "./geometry";
 
-import type { ImageAsset, LayoutType, SlideConfig, LayoutConfig } from "@/lib/types";
-
-// Maps "Style Categories" (UI) to specific "Layout Types" (Engine)
-const STYLE_TO_LAYOUTS: Record<string, LayoutType[]> = {
-    grid: ["grid-2x2", "grid-3x2", "grid-3x3", "bento", "mosaic", "split-vertical"],
-    hero: ["hero-left", "hero-right"],
-    stacked: ["stacked"],
-    scattered: ["scattered"],
-};
-
-// ============================================
-// Layout Templates by Image Count
-// ============================================
-
-const LAYOUTS_BY_COUNT: Record<number, LayoutType[]> = {
-    1: ["hero-left", "hero-right"], // Single hero image
-    2: ["split-vertical", "hero-left", "hero-right"],
-    3: ["mosaic", "stacked", "scattered", "hero-left"],
-    4: ["grid-2x2", "hero-left", "hero-right", "bento"],
-    5: ["grid-3x2"], // Bento only supports 4 slots currently
-    6: ["grid-3x2", "grid-3x3"],
-};
-
-// Fallback for 7+ images
-const LARGE_GROUP_LAYOUTS: LayoutType[] = ["grid-3x3", "grid-3x2"];
-
-// ============================================
-// Utility Functions
-// ============================================
-
-function randomChoice<T>(arr: T[]): T {
-    return arr[Math.floor(Math.random() * arr.length)];
+function loss({ images, tiles, type }: LayoutConfig) {
+    const mean = tiles.reduce((sum, t) => sum + t.width * t.height, 0) / tiles.length;
+    return tiles.reduce((cost, tile, i) => {
+        const ratio = tile.width / tile.height / aspect(images[i]);
+        const crop = 1 - Math.min(ratio, 1 / ratio);
+        const area = tile.width * tile.height / mean;
+        return cost + crop * (images[i].focalPoint ? 1.4 : 1) + .08 * Math.abs(1 - area)
+            + Math.max(0, .45 - area);
+    }, type === "stacked" ? .48 : type === "scattered" ? .12 : 0);
 }
 
-function shuffleArray<T>(arr: T[]): T[] {
-    const result = [...arr];
-    for (let i = result.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [result[i], result[j]] = [result[j], result[i]];
-    }
-    return result;
+interface Plan {
+    cost: number;
+    key: string;
+    layout: LayoutConfig;
+    previous?: Plan;
 }
 
-function generateId(): string {
-    return `slide-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-// ============================================
-// Layout Selection
-// ============================================
-
-function selectLayoutForCount(count: number, allowedStyles: string[] = []): LayoutType {
-    if (count <= 0) return "grid-2x2";
-
-    // 1. Get all technically possible layouts for this image count
-    const possibleLayouts = LAYOUTS_BY_COUNT[count] || LARGE_GROUP_LAYOUTS;
-
-    // 2. If no styles specified (or all empty), default to all possible
-    if (!allowedStyles || allowedStyles.length === 0) {
-        return randomChoice(possibleLayouts);
-    }
-
-    // 3. Flatten allowed styles into a Set of allowed LayoutTypes
-    const allowedLayoutTypes = new Set<LayoutType>();
-    allowedStyles.forEach(style => {
-        const types = STYLE_TO_LAYOUTS[style];
-        if (types) {
-            types.forEach(t => allowedLayoutTypes.add(t));
-        }
-    });
-
-    // 4. Filter possible layouts against permitted types
-    const candidates = possibleLayouts.filter(l => allowedLayoutTypes.has(l));
-
-    // 5. Fallback: If filtering leaves nothing (e.g. user selected "Stacked" but we have 6 images),
-    // revert to Grid basics to ensure we show *something*.
-    if (candidates.length === 0) {
-        // Prefer grid if available in possible list, otherwise just take anything possible
-        const fallback = possibleLayouts.find(l => l.startsWith("grid")) || possibleLayouts[0];
-        return fallback;
-    }
-
-    return randomChoice(candidates);
-}
-
-// ============================================
-// Image Grouping Strategy
-// ============================================
-
-interface GroupingOptions {
-    minPerSlide: number;
-    maxPerSlide: number;
-    preferVariety: boolean;
-}
-
-const DEFAULT_GROUPING: GroupingOptions = {
-    minPerSlide: 1,
-    maxPerSlide: 6,
-    preferVariety: true,
-};
-
-function groupImagesIntoSlides(
-    images: ImageAsset[],
-    options: GroupingOptions = DEFAULT_GROUPING
-): ImageAsset[][] {
-    if (images.length === 0) return [];
-
-    const { minPerSlide, maxPerSlide, preferVariety } = options;
-    const groups: ImageAsset[][] = [];
-    let remaining = [...images];
-
-    // standard grouping logic
-    while (remaining.length > 0) {
-        // Vary group size for visual interest
-        let groupSize: number;
-
-        if (preferVariety && remaining.length > maxPerSlide) {
-            // Random size between min and max for variety
-            groupSize = Math.floor(
-                Math.random() * (maxPerSlide - minPerSlide + 1) + minPerSlide
-            );
-        } else {
-            // Take all remaining if under max
-            groupSize = Math.min(remaining.length, maxPerSlide);
-        }
-
-        // Ensure we don't leave orphan images
-        // If the remaining after this group would be too small to form a valid slide (less than minPerSlide)
-        // then just take everything now.
-        if (remaining.length - groupSize < minPerSlide && remaining.length > groupSize) {
-            groupSize = remaining.length;
-        }
-
-        groups.push(remaining.slice(0, groupSize));
-        remaining = remaining.slice(groupSize);
-    }
-
-    // Post-process: Pad small groups (specifically the last one) with recycled images
-    // to ensure better layouts (e.g., minimum 3 images for density).
-    const MIN_DENSE_COUNT = 3;
-    const TARGET_PAD_COUNT = 4; // Target size when padding (good for 2x2 grid)
-
-    groups.forEach((group, index) => {
-        // Only pad if:
-        // 1. It's a small group (< 3)
-        // 2. We have enough total images in the project to borrow from
-        // 3. It's not the ONLY group (unless we really want to repeat images in a single slide? No, that's weird)
-        if (group.length < MIN_DENSE_COUNT && images.length >= TARGET_PAD_COUNT) {
-            const needed = TARGET_PAD_COUNT - group.length;
-
-            // Pool of potential images to recycle (all images excluding current group members)
-            const currentIds = new Set(group.map(img => img.id));
-            const pool = images.filter(img => !currentIds.has(img.id));
-
-            if (pool.length >= needed) {
-                const shuffledPool = shuffleArray(pool);
-                const paddingImages = shuffledPool.slice(0, needed).map(img => ({
-                    ...img,
-                    id: `${img.id}_recycled_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
-                }));
-
-                // Add padding images to the group
-                group.push(...paddingImages);
+// Keep the two cheapest distinct endings at each boundary. Only one ending
+// can incur the next repeat penalty, so no other predecessor can win.
+function plan(images: ImageAsset[], config: ProjectConfig) {
+    const { width, height } = RESOLUTION_PRESETS[config.resolution];
+    const styles = config.allowedStyles.length ? config.allowedStyles : ["grid"];
+    const best: Plan[][] = [[]];
+    let state = config.seed;
+    const jitter = () => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state / 2 ** 32 * .14;
+    };
+    for (let end = 1; end <= images.length; end++) {
+        const choices: Plan[] = [];
+        for (let count = 1; count <= Math.min(6, end); count++) {
+            const start = end - count;
+            const group = images.slice(start, end);
+            for (const { layout, key } of candidates(group, styles, width, height, config.gapSize)) {
+                const penalty = (p: Plan) => p.cost + (p.key === key ? .32 : 0);
+                const [first, second] = best[start];
+                const previous = second && penalty(second) < penalty(first) ? second : first;
+                const densityCost = .115 * (count - config.density) ** 2;
+                const cost = (previous ? penalty(previous) : 0) + loss(layout) + densityCost + jitter();
+                choices.push({ layout, key, previous, cost });
             }
         }
+        choices.sort((a, b) => a.cost - b.cost);
+        best[end] = choices.slice(0, 2);
+    }
+    const layouts: LayoutConfig[] = [];
+    for (let tail: Plan | undefined = best[images.length][0]; tail; tail = tail.previous) {
+        layouts.push(tail.layout);
+    }
+    return layouts.reverse();
+}
+
+export function generateSlides(images: ImageAsset[], options: Partial<ProjectConfig> = {}): SlideConfig[] {
+    const config = { ...DEFAULT_PROJECT_CONFIG, ...options };
+    const layouts = plan(images, config);
+    const { fps, totalDurationSeconds, enabledTransitions, randomizeTransitions, seed } = config;
+    const transitions = enabledTransitions.filter(t => t !== "none");
+    const weights = layouts.map(l => 2 + l.images.length * (l.type === "stacked" ? 2 : 1));
+    const weight = weights.reduce((sum, w) => sum + w, 0);
+    const spare = Math.max(0, Math.round(totalDurationSeconds * fps) - layouts.length);
+    let cumulative = 0;
+    let assigned = 0;
+    const durations = weights.map(w => {
+        cumulative += w;
+        const boundary = Math.round(spare * cumulative / weight);
+        const duration = 1 + boundary - assigned;
+        assigned = boundary;
+        return duration;
     });
-
-    return groups;
-}
-
-// ============================================
-// Duration Distribution (FR-011)
-// ============================================
-
-interface DurationOptions {
-    totalDurationSeconds: number;
-    fps: number;
-    slides: SlideConfig[];
-}
-
-/**
- * Smart Duration Distribution
- * Allocates time based on slide complexity (more images = more time)
- */
-export function distributeDurations(
-    slides: SlideConfig[],
-    totalDurationSeconds: number,
-    fps: number
-): SlideConfig[] {
-    if (slides.length === 0) return [];
-
-    const totalFrames = totalDurationSeconds * fps;
-
-    // Calculate complexity weights (more images = higher weight)
-    const weights = slides.map((slide) => {
-        const imageCount = slide.layout.images.length;
-        // Base weight + bonus for multi-image layouts
-        return 1 + imageCount * 0.3;
-    });
-
-    const totalWeight = weights.reduce((sum, w) => sum + w, 0);
-
-    // Distribute frames proportionally
-    return slides.map((slide, i) => ({
-        ...slide,
-        durationFrames: Math.round((weights[i] / totalWeight) * totalFrames),
-    }));
-}
-
-// ============================================
-// Main Layout Engine
-// ============================================
-
-export interface LayoutEngineOptions {
-    gap?: number;
-    minPerSlide?: number;
-    maxPerSlide?: number;
-    totalDurationSeconds?: number;
-    fps?: number;
-    allowedStyles?: string[];
-}
-
-/**
- * Main export: Generate slides from images
- */
-export function generateSlides(
-    images: ImageAsset[],
-    options: LayoutEngineOptions = {}
-): SlideConfig[] {
-    const {
-        gap = 24,
-        minPerSlide = 1,
-        maxPerSlide = 6,
-        totalDurationSeconds = 30,
-        fps = 30,
-        allowedStyles = ["grid", "hero", "stacked", "scattered"],
-    } = options;
-
-    if (images.length === 0) return [];
-
-    // 1. Group images into slides
-    const groups = groupImagesIntoSlides(images, {
-        minPerSlide,
-        maxPerSlide,
-        preferVariety: true,
-    });
-
-    // 2. Assign layouts to each group
-    const slides: SlideConfig[] = groups.map((group) => {
-        const layoutType = selectLayoutForCount(group.length, allowedStyles);
-
+    return layouts.map((layout, i) => {
+        const overlap = transitions.length && i + 1 < layouts.length
+            ? Math.min(fps / 2, Math.floor(Math.min(durations[i], durations[i + 1]) / 3)) : 0;
+        const choice = randomizeTransitions
+            ? Math.floor((Math.sin(seed + i * 37) + 1) * 10000) : i;
         return {
-            id: generateId(),
-            layout: {
-                type: layoutType,
-                images: group,
-                gap,
-            },
-            durationFrames: 0, // Will be calculated
+            id: `slide-${i}`, layout, durationFrames: durations[i], overlap,
+            transition: overlap ? transitions[choice % transitions.length] : "none",
         };
     });
-
-    // 3. Distribute durations intelligently
-    return distributeDurations(slides, totalDurationSeconds, fps);
 }
 
-// ============================================
-// Layout Re-randomization
-// ============================================
-
-/**
- * Re-randomize layout for a single slide
- */
-export function rerandomizeSlideLayout(slide: SlideConfig, allowedStyles: string[] = []): SlideConfig {
-    const imageCount = slide.layout.images.length;
-    const newLayoutType = selectLayoutForCount(imageCount, allowedStyles);
-
-    return {
-        ...slide,
-        layout: {
-            ...slide.layout,
-            type: newLayoutType,
-        },
-    };
+export function calculateTotalFrames(slides: SlideConfig[]) {
+    return slides.reduce((sum, s) => sum + s.durationFrames, 0);
 }
 
-/**
- * Re-randomize all slide layouts
- */
-export function rerandomizeAllLayouts(slides: SlideConfig[], allowedStyles: string[] = []): SlideConfig[] {
-    return slides.map(s => rerandomizeSlideLayout(s, allowedStyles));
+export function compositionProps(config: ProjectConfig, slides: SlideConfig[]): CompositionProps {
+    const { width, height } = RESOLUTION_PRESETS[config.resolution];
+    const { fps, backgroundColor, fit } = config;
+    return { slides, width, height, fps, backgroundColor, fit };
 }

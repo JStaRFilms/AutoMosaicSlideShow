@@ -1,211 +1,64 @@
-"use client";
+import { Player, type PlayerRef } from "@remotion/player";
+import { useEffect, useRef, useState } from "react";
+import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { MosaicComposition } from "@/features/composition/MosaicComposition";
+import { calculateTotalFrames } from "@/features/layout/LayoutEngine";
+import type { CompositionProps } from "@/lib/types";
 
-/**
- * Video Preview Canvas
- * Wraps Remotion Player for real-time preview with timeline scrubber.
- */
+export function PreviewCanvas({ input }: { input: CompositionProps }) {
+    const player = useRef<PlayerRef>(null);
+    const [playing, setPlaying] = useState(false);
+    const [frame, setFrame] = useState(0);
+    const { slides, width, height, fps } = input;
+    const frames = calculateTotalFrames(slides);
+    let position = 0;
+    const starts: number[] = [];
+    for (const slide of slides) {
+        starts.push(position);
+        position += slide.durationFrames;
+    }
+    const index = starts.filter(start => start <= frame).length - 1;
 
-import { Player, PlayerRef } from "@remotion/player";
-import { useRef, useEffect, useMemo, useState, useCallback } from "react";
-import { ZoomIn, ZoomOut, Play, Pause, SkipBack, SkipForward } from "lucide-react";
-import { useEditorStore } from "@/stores/editor-store";
-import { MosaicComposition, calculateTotalFrames } from "@/features/composition/MosaicComposition";
-import { RESOLUTION_PRESETS } from "@/lib/types";
-
-export function PreviewCanvas() {
-    const playerRef = useRef<PlayerRef>(null);
-
-    const slides = useEditorStore((s) => s.slides);
-    const config = useEditorStore((s) => s.config);
-    const isPlaying = useEditorStore((s) => s.isPlaying);
-    const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
-
-    const [currentFrame, setCurrentFrame] = useState(0);
-
-    const resolution = RESOLUTION_PRESETS[config.resolution];
-    const totalFrames = useMemo(
-        () => Math.max(calculateTotalFrames(slides), config.fps * 2), // Min 2 seconds
-        [slides, config.fps]
-    );
-
-    // Track current frame from player
     useEffect(() => {
-        const player = playerRef.current;
-        if (!player) return;
-
-        const handleFrameUpdate = () => {
-            const frame = player.getCurrentFrame();
-            setCurrentFrame(frame);
+        const ref = player.current;
+        if (!ref) return;
+        const update = () => setFrame(ref.getCurrentFrame());
+        const play = () => setPlaying(true);
+        const pause = () => setPlaying(false);
+        if (ref.getCurrentFrame() >= frames) ref.seekTo(frames - 1);
+        ref.addEventListener("frameupdate", update);
+        ref.addEventListener("play", play);
+        ref.addEventListener("pause", pause);
+        return () => {
+            ref.removeEventListener("frameupdate", update);
+            ref.removeEventListener("play", play);
+            ref.removeEventListener("pause", pause);
         };
-
-        // Poll for frame updates
-        const interval = setInterval(handleFrameUpdate, 100);
-        return () => clearInterval(interval);
-    }, [slides]);
-
-    // Sync playback state
-    useEffect(() => {
-        const player = playerRef.current;
-        if (player) {
-            if (isPlaying) {
-                player.play();
-            } else {
-                player.pause();
-            }
-        }
-    }, [isPlaying]);
-
-    const handlePlayPause = () => {
-        setIsPlaying(!isPlaying);
-    };
-
-    const handleSeekStart = () => {
-        playerRef.current?.seekTo(0);
-        setCurrentFrame(0);
-    };
-
-    const handleSeekEnd = () => {
-        playerRef.current?.seekTo(totalFrames - 1);
-        setCurrentFrame(totalFrames - 1);
-    };
-
-    const handleScrub = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-        const frame = parseInt(e.target.value, 10);
-        playerRef.current?.seekTo(frame);
-        setCurrentFrame(frame);
-    }, []);
-
-    const formatTime = (frames: number) => {
-        const seconds = Math.floor(frames / config.fps);
-        const mins = Math.floor(seconds / 60);
-        const secs = seconds % 60;
-        return `${mins}:${secs.toString().padStart(2, "0")}`;
-    };
-
-    const progress = totalFrames > 0 ? (currentFrame / totalFrames) * 100 : 0;
+    }, [frames]);
 
     return (
-        <section className="flex-1 bg-surface relative flex flex-col">
-            {/* Toolbar */}
-            <div className="h-10 border-b border-border flex items-center justify-center gap-4 px-4 bg-background/50 backdrop-blur shrink-0">
-                <button className="text-secondary hover:text-primary">
-                    <ZoomOut className="w-4 h-4" />
-                </button>
-                <span className="text-xs text-secondary font-mono">50%</span>
-                <button className="text-secondary hover:text-primary">
-                    <ZoomIn className="w-4 h-4" />
-                </button>
+        <section className="flex flex-col flex-1 min-h-0">
+            <div className="flex items-center justify-between px-5 h-11 shrink-0 text-xs text-secondary">
+                <span>Slide <b className="text-primary">{index + 1}</b> / {slides.length}
+                    <span className="ml-3 capitalize">{slides[index].layout.type}</span>
+                </span>
+                <span>{width} × {height} · {fps} fps</span>
             </div>
-
-            {/* Viewport */}
-            <div className="flex-1 flex items-center justify-center p-4 overflow-hidden relative">
-                {/* Checkered background pattern */}
-                <div
-                    className="absolute inset-0 opacity-5 pointer-events-none"
-                    style={{
-                        backgroundImage: "radial-gradient(#444 1px, transparent 0)",
-                        backgroundSize: "20px 20px",
-                    }}
-                />
-
-                {/* Player Container */}
-                <div className="aspect-video w-full max-w-4xl bg-black shadow-2xl ring-1 ring-white/10 rounded-lg overflow-hidden relative group">
-                    {slides.length > 0 ? (
-                        <Player
-                            ref={playerRef}
-                            component={MosaicComposition}
-                            inputProps={{
-                                slides,
-                                width: resolution.width,
-                                height: resolution.height,
-                                fps: config.fps,
-                                backgroundColor: config.backgroundColor,
-                                enabledTransitions: config.enabledTransitions,
-                                randomizeTransitions: config.randomizeTransitions,
-                            }}
-                            durationInFrames={totalFrames}
-                            fps={config.fps}
-                            compositionWidth={resolution.width}
-                            compositionHeight={resolution.height}
-                            style={{
-                                width: "100%",
-                                height: "100%",
-                            }}
-                            controls={false}
-                            loop
-                        />
-                    ) : (
-                        // Empty state placeholder
-                        <div className="absolute inset-4 grid grid-cols-3 gap-4 p-4 opacity-80">
-                            {[1, 2, 3, 4, 5, 6].map((i) => (
-                                <div
-                                    key={i}
-                                    className="bg-zinc-800 rounded animate-pulse"
-                                    style={{ animationDelay: `${i * 100}ms` }}
-                                />
-                            ))}
-                        </div>
-                    )}
-
-                    {/* Overlay Controls */}
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="z-10 bg-black/50 backdrop-blur-sm rounded-full p-4 flex items-center gap-6 opacity-0 group-hover:opacity-100 transition-opacity transform translate-y-2 group-hover:translate-y-0">
-                            <button
-                                onClick={handleSeekStart}
-                                className="text-white hover:text-accent"
-                            >
-                                <SkipBack className="w-6 h-6" />
-                            </button>
-                            <button
-                                onClick={handlePlayPause}
-                                className="bg-white text-black rounded-full p-2 hover:scale-105 transition-transform"
-                            >
-                                {isPlaying ? (
-                                    <Pause className="w-8 h-8" />
-                                ) : (
-                                    <Play className="w-8 h-8 translate-x-0.5" />
-                                )}
-                            </button>
-                            <button
-                                onClick={handleSeekEnd}
-                                className="text-white hover:text-accent"
-                            >
-                                <SkipForward className="w-6 h-6" />
-                            </button>
-                        </div>
-                    </div>
-                </div>
+            <div className="flex-1 min-h-0 flex items-center justify-center mx-4 md:mx-8 mb-4 [container-type:size]">
+                <Player ref={player} component={MosaicComposition} inputProps={input} loop
+                    compositionWidth={width} compositionHeight={height} fps={fps} durationInFrames={frames}
+                    className="shadow-2xl ring-1 ring-zinc-700"
+                    style={{ width: `min(100cqw, ${100 * width / height}cqh)`, aspectRatio: width / height }} />
             </div>
-
-            {/* Timeline Scrubber */}
-            {slides.length > 0 && (
-                <div className="h-14 border-t border-border bg-background px-4 py-2 flex flex-col justify-center shrink-0">
-                    {/* Progress bar */}
-                    <div className="relative mb-2">
-                        <input
-                            type="range"
-                            min={0}
-                            max={totalFrames - 1}
-                            value={currentFrame}
-                            onChange={handleScrub}
-                            className="w-full h-2 bg-surface-highlight rounded-lg appearance-none cursor-pointer accent-accent"
-                            style={{
-                                background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${progress}%, #27272a ${progress}%, #27272a 100%)`,
-                            }}
-                        />
-                    </div>
-
-                    {/* Time display */}
-                    <div className="flex items-center justify-between text-xs text-secondary font-mono">
-                        <span>{formatTime(currentFrame)}</span>
-                        <div className="flex items-center gap-4">
-                            <span className="text-accent">Frame {currentFrame + 1} / {totalFrames}</span>
-                            <span>Slide {Math.min(Math.floor(currentFrame / (totalFrames / slides.length)) + 1, slides.length)} / {slides.length}</span>
-                        </div>
-                        <span>{formatTime(totalFrames)}</span>
-                    </div>
-                </div>
-            )}
+            <div className="flex items-center gap-3 bg-surface border-t border-border px-4 py-3 text-xs">
+                <button aria-label="Previous slide" onClick={() => player.current?.seekTo(starts[Math.max(0, index - 1)])}><SkipBack size={15} /></button>
+                <button className="p-2 rounded-full bg-white text-black" aria-label={playing ? "Pause" : "Play"}
+                    onClick={() => player.current?.toggle()}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
+                <button aria-label="Next slide" onClick={() => player.current?.seekTo(starts[(index + 1) % slides.length])}><SkipForward size={15} /></button>
+                <input type="range" aria-label="Seek" className="min-w-0 flex-1 accent-blue-500" value={frame} max={frames - 1}
+                    onChange={e => player.current?.seekTo(e.target.valueAsNumber)} />
+                <span className="tabular-nums">{(frame / fps).toFixed(1)} <span className="text-secondary">/ {frames / fps}s</span></span>
+            </div>
         </section>
     );
 }

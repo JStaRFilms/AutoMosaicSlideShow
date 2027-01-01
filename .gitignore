@@ -10,6 +10,13 @@
 !.yarn/releases
 !.yarn/versions
 
+# Local projects and render jobs
+/prisma/*.db*
+/public/uploads/
+/.automosaic/
+/.pi/takomi/
+/docs/tasks/orchestrator-sessions/
+
 # testing
 /coverage
 

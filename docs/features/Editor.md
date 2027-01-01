@@ -1,56 +1,7 @@
-# Feature: Editor (State Management)
+# Editor and projects
 
-The Editor is the central hub of AutoMosaic, managing the application state, user configuration, and image assets. It relies heavily on **Zustand** for global state management.
+The Zustand store owns project ID, ordered images, dirty state and settings. The editor computes a single composition from these inputs. Playback and export progress are local to the controls; neither changes the plan.
 
-## 📦 Core Components
+Save and export share `snapshot.ts`. It persists browser files and maps each slide by image ID rather than original filename. Save writes configuration, images and slides through the existing Prisma service into SQLite Project.data. The schema is unchanged. Reopen merges defaults for new controls and regenerates from the saved order, focal points, dimensions, settings and seed. Roadmap projects keep their source material and settings, not the old random grouping. Legacy /uploads/ photos must still exist.
 
-### `useEditorStore`
-Located in `src/stores/editor-store.ts`, this store manages:
-
-1.  **Image Assets**: Raw file data, URLs, and dimensions.
-2.  **Slides**: Generated slide configurations (layout type, images per slide).
-3.  **Project Config**: Global settings like resolution, duration, and style preferences.
-4.  **Playback State**: Current frame, playing status.
-
-## 🏗️ State Structure
-
-```typescript
-interface EditorStore {
-  images: ImageAsset[];       // Uploaded images
-  slides: SlideConfig[];      // Generated slides for timeline
-  config: ProjectConfig;      // User settings (fps, width, height)
-  
-  // Playback
-  isPlaying: boolean;
-  currentFrame: number;
-  
-  // Export
-  isExporting: boolean;
-  exportProgress: number;
-}
-```
-
-## ⚙️ Configuration (`ProjectConfig`)
-
-The `config` object persists to local storage (via `zustand/middleware/persist`).
-
--   **`durationPerSlide`**: Length of each slide in seconds.
--   **`aspectRatio`**: "16:9", "9:16", or "1:1".
--   **`resolution`**: "720p", "1080p", "4k".
--   **`enabledTransitions`**: List of allowed transition types (e.g., "fade", "wipe").
--   **`allowedStyles`**: List of allowed layout styles (e.g., "grid", "collage").
-
-## 🔄 Key Actions
-
--   **`addImages(files: File[])`**: Processes uploaded files, extracts dimensions, and creates blob URLs.
--   **`setSlides(slides: SlideConfig[])`**: Updates the timeline (usually called by the Layout Engine).
--   **`updateConfig(key, value)`**: Updates a specific configuration setting.
--   **`toggleTransition(type)`**: Toggles a specific transition on/off.
-
-## 🔌 Integration
-
-The Editor store is consumed by:
--   **`ControlSidebar`**: To update settings.
--   **`Timeline`**: To display slides.
--   **`Player`**: To sync playback state.
--   **`Uploader`**: To add new images.
+Browser draft storage contains metadata, not file bytes. Save before reloading. Back up the SQLite file, .automosaic/assets and any legacy public/uploads together.
